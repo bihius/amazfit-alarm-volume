@@ -77,6 +77,55 @@ this app never calls the alarm-ringing APIs, it only schedules two extra
   tool, not a distributed product. Don't suggest publishing again unless
   asked.
 
+## Bug-review fixes (code review pass)
+
+A self-review of `utils/schedule.js`, `app-service/volume-*.js`, and
+`page/index.js` surfaced several latent bugs, fixed as follows:
+
+- **Midnight-crossing week-day mask was wrong.** `rescheduleAlarms()` used
+  the main alarm's day mask for both the up- and down-alarms. If
+  `alarmTime - lead` rolls back past midnight (e.g. Monday 00:05 alarm with
+  a 10-minute lead → up-alarm at Sunday 23:55), the up-alarm needs Sunday in
+  its mask, not Monday — otherwise it's scheduled for a day that's never
+  enabled and simply never fires. Same issue in the forward direction for
+  the down-alarm when `alarmTime + mute` rolls past midnight. Fixed by
+  computing `upMask`/`downMask` independently, shifting the day mask by ±1
+  day with a new `shiftDays()` helper when the respective time crosses
+  midnight.
+- **Up-alarm could be scheduled in the past.** `nextOccurrenceSec()` only
+  guaranteed the *main* alarm time was in the future, not `alarmTime - lead`
+  — saving at 06:58 for a 07:00 alarm with a 5-minute lead would schedule
+  the up-alarm at 06:55, already past. Fixed by generalizing
+  `nextOccurrenceSec()` to accept a `minSec` lower bound, then looping in
+  `rescheduleAlarms()` to bump to the next enabled day until
+  `alarmSec - lead*60` is actually in the future.
+- **`cancel()` failures could leave stale alarm IDs or skip cancellation
+  entirely.** If `cancel(oldUpAlarmId)` threw (e.g. a stale ID from a prior
+  install), the exception propagated out of `rescheduleAlarms()`, and a
+  failure on the up-alarm's cancel meant the down-alarm's cancel never ran
+  either. Fixed by zeroing `cfg.upAlarmId`/`downAlarmId` up front and
+  wrapping each `cancel()` call in its own try/catch.
+- **App-service crashed silently if `create(id.PLAYER)` or the first
+  `getVolume()` call threw**, since they were outside the try/catch that
+  wrapped the retry loop — meaning the one scenario most worth diagnosing
+  (the player object itself failing in the restricted App Service context)
+  produced zero diagnostic output. Fixed by moving `create()` and the
+  initial `getVolume()` inside the try block in both
+  `app-service/volume-up.js` and `volume-down.js`.
+- **`save()` had no error handling** — if `rescheduleAlarms()` threw, the
+  page just crashed with no toast, leaving the user unsure whether
+  anything saved. Fixed by wrapping the call in try/catch and showing a
+  `"Save error: ..."` toast on exception.
+- **A new media player was created every 2 seconds** (`refreshVolume()`'s
+  `setInterval`) and on every Test ON/OFF tap, via `create(id.PLAYER)`,
+  instead of reusing one instance — wasteful on a resource-constrained
+  watch. Fixed by creating `this.player` once in `build()` and reusing it
+  everywhere in the page.
+- **Checked, not a bug: `Time.getDay()` convention.** Confirmed via Zepp's
+  docs that `getDay()` returns 1=Monday...7=Sunday (not JS's 0=Sunday
+  convention), matching what `schedule.js` and `page/index.js` already
+  assumed. No change needed.
+
 ## Known environment friction (not a code bug)
 
 `zeus bridge`'s connection to the phone (Zepp app, iOS) drops silently and

@@ -25,6 +25,7 @@ function pad2(n) {
 Page({
   build() {
     this.cfg = loadConfig()
+    this.player = create(id.PLAYER)
     this.dayParams = []
     this.dayBtns = []
 
@@ -93,7 +94,7 @@ Page({
       press_color: 0x559944,
       radius: px(8),
       click_func: () => {
-        create(id.PLAYER).setVolume(100)
+        this.player.setVolume(100)
         this.refreshVolume()
       }
     })
@@ -106,7 +107,7 @@ Page({
       press_color: 0x994444,
       radius: px(8),
       click_func: () => {
-        create(id.PLAYER).setVolume(0)
+        this.player.setVolume(0)
         this.refreshVolume()
       }
     })
@@ -223,15 +224,19 @@ Page({
   },
 
   refreshVolume() {
-    const vol = create(id.PLAYER).getVolume()
+    const vol = this.player.getVolume()
     this.volumeText.setProperty(prop.MORE, { ...this.volumeTextParam, text: 'Volume: ' + vol })
   },
 
   save() {
     const hasDay = this.cfg.days.some((d) => d)
-    const ok = rescheduleAlarms(this.cfg)
     let text = 'Saved — scheduled'
-    if (!ok) text = hasDay ? 'Failed to schedule — try again' : 'Select at least one day'
+    try {
+      const ok = rescheduleAlarms(this.cfg)
+      if (!ok) text = hasDay ? 'Failed to schedule — try again' : 'Select at least one day'
+    } catch (e) {
+      text = 'Save error: ' + (e && e.message ? e.message : e)
+    }
     showToast({ text })
   },
 
