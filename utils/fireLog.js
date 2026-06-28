@@ -11,3 +11,7 @@ export function recordFire(key, info) {
 export function readFire(key) {
   return storage.getItem(key, null)
 }
+
+export function clearFire(key) {
+  storage.setItem(key, null)
+}

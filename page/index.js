@@ -2,13 +2,15 @@ import { createWidget, widget, align, prop, showToast, text_style } from '@zos/u
 import { px } from '@zos/utils'
 import { create, id } from '@zos/media'
 import { loadConfig, rescheduleAlarms } from '../utils/schedule'
-import { readFire } from '../utils/fireLog'
+import { readFire, clearFire } from '../utils/fireLog'
 
 const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 function formatFire(f) {
   if (!f) return '--'
   let s = DAY_LABELS[f.day - 1] + ' ' + pad2(f.hour) + ':' + pad2(f.minute)
-  if (f.pre !== undefined) s += ' ' + f.pre + '->' + f.post + ' ret=' + f.ret + ' x' + f.attempts
+  s += ' ' + f.pre + '->' + f.post
+  if (f.ladder) s += ' [' + f.ladder + ']'
+  if (f.ret !== undefined) s += ' ret=' + f.ret + ' x' + f.attempts
   if (f.err) s += ' ERR:' + f.err
   if (!f.ok) s += ' !FAIL'
   return s
@@ -136,8 +138,9 @@ Page({
     })
 
     y += px(20)
-    createWidget(widget.TEXT, {
-      x: px(0), y, w: px(480), h: px(20),
+    this.upTextParam = { x: px(0), y, w: px(480), h: px(20) }
+    this.upText = createWidget(widget.TEXT, {
+      ...this.upTextParam,
       text: 'Up: ' + formatFire(readFire('last-up-fire')),
       text_size: px(14),
       text_style: text_style.ELLIPSIS,
@@ -146,8 +149,9 @@ Page({
       color: 0x777777
     })
     y += px(20)
-    createWidget(widget.TEXT, {
-      x: px(0), y, w: px(480), h: px(20),
+    this.downTextParam = { x: px(0), y, w: px(480), h: px(20) }
+    this.downText = createWidget(widget.TEXT, {
+      ...this.downTextParam,
       text: 'Down: ' + formatFire(readFire('last-down-fire')),
       text_size: px(14),
       text_style: text_style.ELLIPSIS,
@@ -240,12 +244,23 @@ Page({
     this.volumeText.setProperty(prop.MORE, { ...this.volumeTextParam, text: 'Volume: ' + vol })
   },
 
+  refreshFireLog() {
+    this.upText.setProperty(prop.MORE, { ...this.upTextParam, text: 'Up: ' + formatFire(readFire('last-up-fire')) })
+    this.downText.setProperty(prop.MORE, { ...this.downTextParam, text: 'Down: ' + formatFire(readFire('last-down-fire')) })
+  },
+
   save() {
     const hasDay = this.cfg.days.some((d) => d)
     let text = 'Saved — scheduled'
     try {
       const ok = rescheduleAlarms(this.cfg)
-      if (!ok) text = hasDay ? 'Failed to schedule — try again' : 'Select at least one day'
+      if (!ok) {
+        text = hasDay ? 'Failed to schedule — try again' : 'Select at least one day'
+      } else {
+        clearFire('last-up-fire')
+        clearFire('last-down-fire')
+        this.refreshFireLog()
+      }
       this.nextText.setProperty(prop.MORE, {
         ...this.nextTextParam,
         text: 'Next: up ' + (this.cfg.upNext || '--') + ' / down ' + (this.cfg.downNext || '--')

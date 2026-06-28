@@ -160,22 +160,40 @@ user to reopen the developer-mode bridge screen on the phone, retry
 `connect`; if that still fails, fully restart the bridge process
 (`exit` then `zeus bridge` then `connect`). Confirm same WiFi network.
 
-## Open question (as of last build)
+## Resolved: mute fails because `setVolume(0)` is rejected from the app-service
 
-Real-world symptom: after Save + a scheduled firing, the watch did not mute
-after the down-alarm (stayed at volume 100 for hours). Diagnostics so far
-both with a raw-boolean check and a `getVolume()` read-back check report
-failure (`!FAIL`) for the app-service-triggered `setVolume()` call, while
-the same call from the page context (Test ON/OFF buttons) works reliably.
-No Zepp documentation found that explicitly restricts volume control in the
-App Service execution context — `@zos/media` audio playback APIs are listed
-as available there. Current build logs pre-volume, post-volume, raw return
-value, attempt count, and any thrown exception on every firing
-(`app-service/volume-up.js`, `app-service/volume-down.js`,
-`utils/fireLog.js`), surfaced on the page as two lines:
-`Up: <day> <hh:mm> <pre>-><post> ret=<bool> x<attempts> [ERR:...] [!FAIL]`.
-Waiting on real data from the next firing to know whether this is a true
-API limitation in this context (would need an alternative mitigation, e.g.
-a different volume-control approach or moving the mute window) or something
-fixable (e.g. an exception being swallowed, or the player object needing
-some other setup before `setVolume` takes effect).
+Decisive on-device data (Saturday firing, before any further changes):
+
+```
+up   sat 11:20   0 -> 100   ret=true   x1
+down sat 12:50   100 -> 100 ret=false  x3  !FAIL
+```
+
+This pins the problem down precisely: the alarm-launched app-service **can** raise volume
+(`setVolume(100)` succeeds first try) but **cannot** set it to exactly 0 — `setVolume(0)` returns
+`false` and has no effect, even after 3 retries. The earlier "both up and down fail" / "nothing
+fires at all" reports turned out to be two different things tangled together: (a) the bump-loop
+regression (see above, now reverted) intermittently broke the up-leg's day, and (b) **stale fire
+log readouts** were repeatedly mistaken for fresh failures — the `Up:`/`Down:` lines only update
+when an app-service actually fires, so after a reinstall (which wipes scheduled alarms) the lines
+silently keep showing the last real firing, looking exactly like "it ran today and failed."
+
+Two fixes landed together:
+
+- **Ascending mute ladder** (`app-service/volume-down.js`): instead of retrying `setVolume(0)`
+  three times, try targets `[0, 1, 3, 5, 10, 20]` in order, stop at the first one that actually
+  sticks (read back via `getVolume()`), and record the full `ladder` string (e.g. `"0- 1+"`)
+  plus `achieved` (the level that worked). This simultaneously diagnoses *and* mutes to the best
+  reachable level in a single firing — no more guessing. `volume-up.js` is untouched; it already
+  works.
+- **Stale-readout fix** (`page/index.js`, `utils/fireLog.js`): added `clearFire(key)`, called for
+  both `last-up-fire`/`last-down-fire` right after a successful Save. The `Up:`/`Down:` lines now
+  read `--` immediately after Save and only repopulate when an alarm genuinely fires — so "did it
+  fire today?" is unambiguous at a glance instead of requiring the reader to mentally diff
+  timestamps against "what did I expect today."
+
+Next step once the ladder result comes in: if a non-zero floor works (e.g. `1` or `~10`), simplify
+`volume-down.js` to set that single level permanently instead of laddering every time, and surface
+it in the UI as the effective mute level. If nothing downward sticks at all, muting via this API
+is infeasible from the app-service and the auto-mute feature needs a different approach or to be
+dropped — to be decided with the user, not assumed.
