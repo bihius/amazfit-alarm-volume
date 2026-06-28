@@ -17,7 +17,9 @@ export function loadConfig() {
     lead: 30,
     mute: 5,
     upAlarmId: 0,
-    downAlarmId: 0
+    downAlarmId: 0,
+    upNext: null,
+    downNext: null
   })
 }
 
@@ -26,7 +28,8 @@ export function saveConfig(cfg) {
 }
 
 // Returns the first occurrence of hour:minute on an enabled day that is strictly after minSec.
-function nextOccurrenceSec(hour, minute, days, minSec) {
+// Returns { sec, dayIndex } (0 = Monday ... 6 = Sunday) or null if no day is enabled.
+function nextOccurrence(hour, minute, days, minSec) {
   const time = new Time()
   const nowSec = Math.floor(time.getTime() / 1000)
   if (minSec === undefined) minSec = nowSec
@@ -43,7 +46,7 @@ function nextOccurrenceSec(hour, minute, days, minSec) {
   }
 
   for (let i = 0; i < 7; i++) {
-    if (days[dayIndex]) return candidateSec
+    if (days[dayIndex]) return { sec: candidateSec, dayIndex }
     candidateSec += 86400
     dayIndex = (dayIndex + 1) % 7
   }
@@ -69,11 +72,25 @@ function shiftDays(days, shift) {
   return r
 }
 
+const DAY_ABBR = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+
+function wrapMinutes(totalMinutes) {
+  const hour = Math.floor(((totalMinutes % 1440) + 1440) % 1440 / 60)
+  const minute = ((totalMinutes % 1440) + 1440) % 1440 % 60
+  return { hour, minute }
+}
+
+function describeNext(dayIndex, hour, minute) {
+  return DAY_ABBR[dayIndex] + ' ' + (hour < 10 ? '0' : '') + hour + ':' + (minute < 10 ? '0' : '') + minute
+}
+
 export function rescheduleAlarms(cfg) {
   const oldUpAlarmId = cfg.upAlarmId
   const oldDownAlarmId = cfg.downAlarmId
   cfg.upAlarmId = 0
   cfg.downAlarmId = 0
+  cfg.upNext = null
+  cfg.downNext = null
 
   try {
     if (oldUpAlarmId) cancel(oldUpAlarmId)
@@ -82,28 +99,27 @@ export function rescheduleAlarms(cfg) {
     if (oldDownAlarmId) cancel(oldDownAlarmId)
   } catch (e) {}
 
-  const nowSec = Math.floor(new Time().getTime() / 1000)
-  let alarmSec = nextOccurrenceSec(cfg.hour, cfg.minute, cfg.days)
-  if (alarmSec === null) {
+  const occ = nextOccurrence(cfg.hour, cfg.minute, cfg.days)
+  if (occ === null) {
     saveConfig(cfg)
     return false
-  }
-
-  // Keep bumping to the next enabled day until the up-alarm (lead minutes earlier) is actually in the future.
-  while (alarmSec - cfg.lead * 60 <= nowSec) {
-    alarmSec = nextOccurrenceSec(cfg.hour, cfg.minute, cfg.days, alarmSec)
   }
 
   const minutesOfDay = cfg.hour * 60 + cfg.minute
   const upCrossesBack = minutesOfDay < cfg.lead
   const downCrossesForward = minutesOfDay + cfg.mute >= 24 * 60
 
+  const upDayIndex = (occ.dayIndex + (upCrossesBack ? -1 : 0) + 7) % 7
+  const downDayIndex = (occ.dayIndex + (downCrossesForward ? 1 : 0)) % 7
+  const upTime = wrapMinutes(minutesOfDay - cfg.lead)
+  const downTime = wrapMinutes(minutesOfDay + cfg.mute)
+
   const upMask = weekMask(upCrossesBack ? shiftDays(cfg.days, -1) : cfg.days)
   const downMask = weekMask(downCrossesForward ? shiftDays(cfg.days, 1) : cfg.days)
 
   const upAlarmId = set({
     url: 'app-service/volume-up',
-    time: alarmSec - cfg.lead * 60,
+    time: occ.sec - cfg.lead * 60,
     repeat_type: REPEAT_WEEK,
     week_days: upMask,
     store: true
@@ -111,7 +127,7 @@ export function rescheduleAlarms(cfg) {
 
   const downAlarmId = set({
     url: 'app-service/volume-down',
-    time: alarmSec + cfg.mute * 60,
+    time: occ.sec + cfg.mute * 60,
     repeat_type: REPEAT_WEEK,
     week_days: downMask,
     store: true
@@ -128,6 +144,8 @@ export function rescheduleAlarms(cfg) {
 
   cfg.upAlarmId = upAlarmId
   cfg.downAlarmId = downAlarmId
+  cfg.upNext = describeNext(upDayIndex, upTime.hour, upTime.minute)
+  cfg.downNext = describeNext(downDayIndex, downTime.hour, downTime.minute)
   saveConfig(cfg)
   return true
 }

@@ -92,13 +92,26 @@ A self-review of `utils/schedule.js`, `app-service/volume-*.js`, and
   computing `upMask`/`downMask` independently, shifting the day mask by ±1
   day with a new `shiftDays()` helper when the respective time crosses
   midnight.
-- **Up-alarm could be scheduled in the past.** `nextOccurrenceSec()` only
-  guaranteed the *main* alarm time was in the future, not `alarmTime - lead`
-  — saving at 06:58 for a 07:00 alarm with a 5-minute lead would schedule
-  the up-alarm at 06:55, already past. Fixed by generalizing
-  `nextOccurrenceSec()` to accept a `minSec` lower bound, then looping in
-  `rescheduleAlarms()` to bump to the next enabled day until
-  `alarmSec - lead*60` is actually in the future.
+- **Up-alarm could be scheduled in the past — fix attempted, then reverted
+  as a regression.** `nextOccurrenceSec()` only guaranteed the *main* alarm
+  time was in the future, not `alarmTime - lead` — saving at 06:58 for a
+  07:00 alarm with a 5-minute lead would schedule the up-alarm at 06:55,
+  already past. The first fix generalized `nextOccurrenceSec()` to accept a
+  `minSec` lower bound and looped in `rescheduleAlarms()` to bump to the
+  next enabled day until `alarmSec - lead*60` was in the future. **This
+  broke real-world scheduling**: since the up/down alarms already repeat
+  weekly via `REPEAT_WEEK` + `week_days`, a seed time slightly in the past
+  is harmless (the OS just fires it on the next matching weekday) — but the
+  bump loop instead advanced the seed to the *next calendar day*, silently
+  rescheduling (and displaying) the up-alarm for tomorrow instead of today,
+  so it never fired when expected. Confirmed via `git show` against the
+  last known-working commit, and the user explicitly reported "setting
+  volume up was working before my critical bugs findings." **Reverted**:
+  `rescheduleAlarms()` now seeds from a single `nextOccurrence()` call with
+  no bump loop, matching the original working behavior, while keeping the
+  separate up/down masks from the midnight-crossing fix above. Lesson: for
+  a `REPEAT_WEEK` alarm, "seed time in the past" is not actually a bug —
+  don't try to fix it.
 - **`cancel()` failures could leave stale alarm IDs or skip cancellation
   entirely.** If `cancel(oldUpAlarmId)` threw (e.g. a stale ID from a prior
   install), the exception propagated out of `rescheduleAlarms()`, and a
@@ -125,6 +138,18 @@ A self-review of `utils/schedule.js`, `app-service/volume-*.js`, and
   docs that `getDay()` returns 1=Monday...7=Sunday (not JS's 0=Sunday
   convention), matching what `schedule.js` and `page/index.js` already
   assumed. No change needed.
+
+## Scheduling visibility: the "Next:" readout
+
+`rescheduleAlarms()` now also computes and persists `cfg.upNext`/`cfg.downNext`
+(human-readable `"<Day> HH:MM"` strings, e.g. `"Sun 09:04"`) for the actual
+computed up/down alarm day+time, derived from the same `occ`/mask logic used
+for `set()` — not from re-deriving it separately, so the display can never
+drift from what was actually scheduled. `page/index.js` shows this as a
+`Next: up ... / down ...` line, refreshed on every Save. This was essential
+for diagnosing the bump-loop regression above: it directly showed the
+up-alarm being computed for the wrong day, instead of having to wait for a
+silent non-firing to be the only symptom.
 
 ## Known environment friction (not a code bug)
 

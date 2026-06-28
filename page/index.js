@@ -124,6 +124,18 @@ Page({
     })
 
     y += px(26)
+    this.nextTextParam = { x: px(0), y, w: px(480), h: px(20) }
+    this.nextText = createWidget(widget.TEXT, {
+      ...this.nextTextParam,
+      text: 'Next: up ' + (this.cfg.upNext || '--') + ' / down ' + (this.cfg.downNext || '--'),
+      text_size: px(14),
+      text_style: text_style.ELLIPSIS,
+      align_h: align.CENTER_H,
+      align_v: align.CENTER_V,
+      color: 0x999999
+    })
+
+    y += px(20)
     createWidget(widget.TEXT, {
       x: px(0), y, w: px(480), h: px(20),
       text: 'Up: ' + formatFire(readFire('last-up-fire')),
@@ -234,6 +246,10 @@ Page({
     try {
       const ok = rescheduleAlarms(this.cfg)
       if (!ok) text = hasDay ? 'Failed to schedule — try again' : 'Select at least one day'
+      this.nextText.setProperty(prop.MORE, {
+        ...this.nextTextParam,
+        text: 'Next: up ' + (this.cfg.upNext || '--') + ' / down ' + (this.cfg.downNext || '--')
+      })
     } catch (e) {
       text = 'Save error: ' + (e && e.message ? e.message : e)
     }
