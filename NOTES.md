@@ -197,3 +197,88 @@ Next step once the ladder result comes in: if a non-zero floor works (e.g. `1` o
 it in the UI as the effective mute level. If nothing downward sticks at all, muting via this API
 is infeasible from the app-service and the auto-mute feature needs a different approach or to be
 dropped — to be decided with the user, not assumed.
+
+## Resolved: switched nudge scheduling to compute next occurrence directly on (shifted) up/down day masks + future seed times
+
+User report (2026-07): "mam wrażenie, jakby w poniedziałek to nie działało" — volume nudges appeared not to fire / behave correctly on Mondays.
+
+Root cause analysis: the original `rescheduleAlarms` computed *one* `nextOccurrence()` for the main alarm time on the raw `cfg.days`, then derived up/down by `occ.sec +/- offset` and manually adjusting `upDayIndex`/`upMask` via `shiftDays`. When the computed up (or down) seed timestamp ended up before "now" (save inside the lead window, or after an early alarm's up window), a past seed was passed to `@zos/alarm.set(..., REPEAT_WEEK, week_days)`. Per earlier hard-won experience, past seeds are "not a bug" in theory, but in practice around week boundaries and when the mask contains multiple days this could cause the scheduler to anchor on a different weekday than the logical one derived for display (or skip the intended instance for that week).
+
+Monday (array index 0, following Sunday rollover) was the most visible victim of any such anchoring/rollover discrepancy, plus the fact that cross-midnight ups for very early Monday alarms are *supposed* to fire on Sunday.
+
+Change:
+- After determining `upCrossesBack` / `downCrossesForward`, build the *correct day mask for that nudge* (`upDays` / `downDays` via `shiftDays` when needed).
+- Compute `upTime`/`downTime` (wrapped h:m).
+- Call `nextOccurrence(upH, upM, upDays)` (and same for down) — this reuses the existing robust "find first strictly future matching day" logic, now on the nudge-specific days.
+- Use the *returned future `occ.sec`* directly as the `time:` for `set()`.
+- Use the *returned `occ.dayIndex`* for the persisted `upNext`/`downNext` strings (so display matches what was actually scheduled).
+- Result: the seed passed to the OS alarm is *always* a future timestamp on a weekday that is present in the mask we supply. No more manual `occ.sec +/-`, no more intentionally-past seeds.
+
+Benefits:
+- "Next: up ..." now always reflects an actually upcoming (at Save time) firing of the service.
+- Eliminates a class of "it was supposed to be Monday but the nudge went to Tuesday / next week" surprises.
+- Cross-midnight and week-rollover cases (Sunday→Monday) are now handled uniformly by the same search loop instead of ad-hoc +/- on a main-occ base.
+- Still no "bump the main alarm day" — we never advance a main day; we simply ask for the next *nudge* on its own calendar.
+
+The old main-occ + offset path is removed. The `nextOccurrence` helper, `shiftDays`, `weekMask` etc. remain unchanged and are now used more directly for what they schedule.
+
+This is a nontrivial scheduling change — re-test thoroughly on device (especially Monday alarms, early alarms that cross midnight, and saves performed inside the lead window). Append any new on-device observations here.
+
+## Resolved: settings never persisted — two `LocalStorage` instances clobbering each other
+
+User report (2026-08): "zmieniłem z 6 na 7, kliknąłem Save, wyszedłem z aplikacji,
+wszedłem z powrotem — godzina znowu 6, a linia `Next:` jest pusta." Also, separately,
+"nie pamiętam, żeby ten budzik dzwonił."
+
+**Root cause.** The Zepp OS `LocalStorage` reference states the class "maintains loaded
+data in memory to optimize repeated access patterns by minimizing file I/O operations."
+Each instance therefore caches the *entire* key-value file, and every `setItem()` flushes
+that whole cached snapshot back to disk. The app created **two** instances over the same
+file — one at module scope in `utils/schedule.js`, one in `utils/fireLog.js` — so they
+silently overwrote each other's writes:
+
+1. Page `build()` — both instances load and cache the file: `{ config: { hour: 6, ... } }`.
+2. User sets hour 7, taps Save.
+3. `rescheduleAlarms()` → `saveConfig()` → the **schedule** instance writes `hour: 7`,
+   `upNext: "..."`, and the fresh alarm ids. The file on disk is now correct.
+4. `clearFire('last-up-fire')` → the **fireLog** instance sets one key in its *stale*
+   snapshot and flushes the whole thing → the file reverts to `hour: 6`, `upNext: null`,
+   `upAlarmId: 0`. Same again for `last-down-fire`.
+5. Reopen → hour 6, `Next: --`.
+
+This is also almost certainly the "the alarm doesn't ring" report, one step removed: the
+alarms scheduled at Save time used the correct in-memory `cfg` (07:00), but the *persisted*
+config drifted back to 06:00, so the **next** Save rescheduled the nudges to 05:00/06:30 —
+and a 06:30 down-nudge mutes the watch half an hour before a real 07:00 native alarm.
+Worth keeping in mind generally: the down-nudge silences the device, so a mismatch between
+the hour configured here and the actual native alarm hour doesn't just fail to help, it
+actively kills the alarm.
+
+It also retroactively explains a lot of the confusion recorded above (the "stale fire log
+readouts", the ids that kept coming back as 0 after a Save, the sense that scheduling was
+non-deterministic). Those were symptoms of this clobber, not independent bugs.
+
+**Fixes:**
+
+- **`utils/storage.js` (new)** — exports one shared `storage = new LocalStorage()` for the
+  whole app context. `schedule.js` and `fireLog.js` both import it. **Never call
+  `new LocalStorage()` anywhere else**; a second instance reintroduces this bug exactly.
+  Note this cannot be fixed *across* contexts: an app-service runs in its own process with
+  its own instance, so a page held open while a nudge fires can still flush over the
+  freshly written fire record. Harmless today (Save clears the fire log anyway), but don't
+  build cross-context read-modify-write on `LocalStorage`.
+- **`page/index.js`** — `save()` now calls `saveConfig(this.cfg)` itself, up front, before
+  touching `@zos/alarm`. Persistence used to be a side effect of `rescheduleAlarms()`
+  succeeding, so anything that threw inside it discarded the user's settings entirely.
+  Scheduling failure now degrades to "alarms not scheduled", never "your settings are gone".
+  `clearFire()` moved *before* `rescheduleAlarms()` so the reschedule's own `saveConfig()`
+  stays the last write of the flow, and the `Next:` line is refreshed on every path.
+- **`app-service/volume-down.js`** — success is now `achieved !== null` (the ladder reached
+  a level that stuck) instead of `post < pre`, which reported `!FAIL` whenever the volume
+  was already at or below the lowest reachable level even though the mute had worked.
+- **`utils/schedule.js`** — dropped the dead `minSec` parameter of `nextOccurrence()`; it
+  was a leftover of the reverted bump loop and was never passed by any caller.
+
+Verified: `zeus build` succeeds. Everything else needs on-device confirmation — the first
+thing to check is simply Save → exit → reopen, which should now show the saved hour and a
+populated `Next:` line.

@@ -1,7 +1,5 @@
 import { Time } from '@zos/sensor'
-import { LocalStorage } from '@zos/storage'
-
-const storage = new LocalStorage()
+import { storage } from './storage'
 
 export function recordFire(key, info) {
   const t = new Time()

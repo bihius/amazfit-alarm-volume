@@ -1,7 +1,7 @@
 import { createWidget, widget, align, prop, showToast, text_style } from '@zos/ui'
 import { px } from '@zos/utils'
 import { create, id } from '@zos/media'
-import { loadConfig, rescheduleAlarms } from '../utils/schedule'
+import { loadConfig, saveConfig, rescheduleAlarms } from '../utils/schedule'
 import { readFire, clearFire } from '../utils/fireLog'
 
 const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -252,22 +252,37 @@ Page({
   save() {
     const hasDay = this.cfg.days.some((d) => d)
     let text = 'Saved — scheduled'
+
+    // Persist the user's settings FIRST, on their own. Previously the only call to
+    // saveConfig() lived inside rescheduleAlarms(), so anything that threw while
+    // talking to @zos/alarm silently discarded the hour/minute/days/lead/mute the
+    // user had just typed in — the toast said "Save error" but the far more
+    // confusing symptom was reopening the app to find the old time back.
+    saveConfig(this.cfg)
+
+    // Clear the fire log before rescheduling, not after: rescheduleAlarms() ends
+    // with its own saveConfig(), so it must be the last write of the Save flow.
+    clearFire('last-up-fire')
+    clearFire('last-down-fire')
+    this.refreshFireLog()
+
     try {
       const ok = rescheduleAlarms(this.cfg)
       if (!ok) {
         text = hasDay ? 'Failed to schedule — try again' : 'Select at least one day'
-      } else {
-        clearFire('last-up-fire')
-        clearFire('last-down-fire')
-        this.refreshFireLog()
       }
-      this.nextText.setProperty(prop.MORE, {
-        ...this.nextTextParam,
-        text: 'Next: up ' + (this.cfg.upNext || '--') + ' / down ' + (this.cfg.downNext || '--')
-      })
     } catch (e) {
       text = 'Save error: ' + (e && e.message ? e.message : e)
+      // rescheduleAlarms() nulls cfg.upNext/downNext and the alarm ids before it
+      // does any work, so a throw partway through leaves memory and disk disagreeing.
+      // Re-persist so a stale "Next:" from the previous save can't survive a failure.
+      saveConfig(this.cfg)
     }
+
+    this.nextText.setProperty(prop.MORE, {
+      ...this.nextTextParam,
+      text: 'Next: up ' + (this.cfg.upNext || '--') + ' / down ' + (this.cfg.downNext || '--')
+    })
     showToast({ text })
   },
 

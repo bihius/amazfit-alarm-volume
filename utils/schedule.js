@@ -1,21 +1,19 @@
 import { Time } from '@zos/sensor'
-import { set, cancel, REPEAT_WEEK, WEEK_MON, WEEK_TUE, WEEK_WED, WEEK_THU, WEEK_FRI, WEEK_SAT, WEEK_SUN } from '@zos/alarm'
-import { LocalStorage } from '@zos/storage'
+import { set, cancel, getAllAlarms, REPEAT_WEEK, WEEK_MON, WEEK_TUE, WEEK_WED, WEEK_THU, WEEK_FRI, WEEK_SAT, WEEK_SUN } from '@zos/alarm'
+import { storage } from './storage'
 
 const STORAGE_KEY = 'alarm-volume-config'
 
 // index 0 = Monday ... 6 = Sunday, matching Time#getDay() (1 = Monday ... 7 = Sunday)
 const WEEK_BITS = [WEEK_MON, WEEK_TUE, WEEK_WED, WEEK_THU, WEEK_FRI, WEEK_SAT, WEEK_SUN]
 
-const storage = new LocalStorage()
-
 export function loadConfig() {
   return storage.getItem(STORAGE_KEY, {
-    hour: 7,
+    hour: 6,
     minute: 0,
     days: [true, true, true, true, true, true, true],
-    lead: 30,
-    mute: 5,
+    lead: 60,
+    mute: 30,
     upAlarmId: 0,
     downAlarmId: 0,
     upNext: null,
@@ -27,12 +25,11 @@ export function saveConfig(cfg) {
   storage.setItem(STORAGE_KEY, cfg)
 }
 
-// Returns the first occurrence of hour:minute on an enabled day that is strictly after minSec.
+// Returns the first occurrence of hour:minute on an enabled day that is strictly in the future.
 // Returns { sec, dayIndex } (0 = Monday ... 6 = Sunday) or null if no day is enabled.
-function nextOccurrence(hour, minute, days, minSec) {
+function nextOccurrence(hour, minute, days) {
   const time = new Time()
   const nowSec = Math.floor(time.getTime() / 1000)
-  if (minSec === undefined) minSec = nowSec
   const secondsSinceMidnight = time.getHours() * 3600 + time.getMinutes() * 60 + time.getSeconds()
   const todayMidnightSec = nowSec - secondsSinceMidnight
   const targetSecondsOfDay = hour * 3600 + minute * 60
@@ -40,7 +37,7 @@ function nextOccurrence(hour, minute, days, minSec) {
   let candidateSec = todayMidnightSec + targetSecondsOfDay
   let dayIndex = time.getDay() - 1 // 0 = Monday ... 6 = Sunday
 
-  if (candidateSec <= minSec) {
+  if (candidateSec <= nowSec) {
     candidateSec += 86400
     dayIndex = (dayIndex + 1) % 7
   }
@@ -92,6 +89,23 @@ export function rescheduleAlarms(cfg) {
   cfg.upNext = null
   cfg.downNext = null
 
+  // Cancel EVERY alarm this app ever scheduled, not just the two ids we happen to
+  // remember. store:true + REPEAT_WEEK alarms survive reinstalls and config edits;
+  // after a reinstall LocalStorage is wiped so the remembered ids are 0, leaving the
+  // real OS alarms orphaned — they keep firing weekly at stale times forever and can
+  // never be cancelled by id again. getAllAlarms() returns this app's live alarm ids,
+  // so cancelling all of them clears those orphans on every Save.
+  try {
+    const all = getAllAlarms()
+    if (all && all.length) {
+      for (let i = 0; i < all.length; i++) {
+        try { cancel(all[i]) } catch (e) {}
+      }
+    }
+  } catch (e) {}
+
+  // Belt-and-suspenders: also cancel the last-known ids in case getAllAlarms() is
+  // unavailable or returns nothing on some firmware.
   try {
     if (oldUpAlarmId) cancel(oldUpAlarmId)
   } catch (e) {}
@@ -99,27 +113,37 @@ export function rescheduleAlarms(cfg) {
     if (oldDownAlarmId) cancel(oldDownAlarmId)
   } catch (e) {}
 
-  const occ = nextOccurrence(cfg.hour, cfg.minute, cfg.days)
-  if (occ === null) {
-    saveConfig(cfg)
-    return false
-  }
-
   const minutesOfDay = cfg.hour * 60 + cfg.minute
   const upCrossesBack = minutesOfDay < cfg.lead
   const downCrossesForward = minutesOfDay + cfg.mute >= 24 * 60
 
-  const upDayIndex = (occ.dayIndex + (upCrossesBack ? -1 : 0) + 7) % 7
-  const downDayIndex = (occ.dayIndex + (downCrossesForward ? 1 : 0)) % 7
+  const upDays = upCrossesBack ? shiftDays(cfg.days, -1) : cfg.days
+  const downDays = downCrossesForward ? shiftDays(cfg.days, 1) : cfg.days
+
   const upTime = wrapMinutes(minutesOfDay - cfg.lead)
   const downTime = wrapMinutes(minutesOfDay + cfg.mute)
 
-  const upMask = weekMask(upCrossesBack ? shiftDays(cfg.days, -1) : cfg.days)
-  const downMask = weekMask(downCrossesForward ? shiftDays(cfg.days, 1) : cfg.days)
+  const upOcc = nextOccurrence(upTime.hour, upTime.minute, upDays)
+  const downOcc = nextOccurrence(downTime.hour, downTime.minute, downDays)
 
+  if (!upOcc || !downOcc) {
+    saveConfig(cfg)
+    return false
+  }
+
+  const upMask = weekMask(upDays)
+  const downMask = weekMask(downDays)
+
+  // Schedule using a *future* occurrence for the nudge itself (computed on the
+  // appropriately shifted day mask). This guarantees the seed `time` passed to
+  // set() is always after "now", avoiding any reliance on "slightly past seed"
+  // behavior for REPEAT_WEEK. The previous approach (derive from main occ then +/-)
+  // could produce past seeds when saving inside the lead window, which in edge
+  // cases around week rollover (incl. Monday) could lead to unexpected anchoring
+  // or skipped days for the nudge.
   const upAlarmId = set({
     url: 'app-service/volume-up',
-    time: occ.sec - cfg.lead * 60,
+    time: upOcc.sec,
     repeat_type: REPEAT_WEEK,
     week_days: upMask,
     store: true
@@ -127,7 +151,7 @@ export function rescheduleAlarms(cfg) {
 
   const downAlarmId = set({
     url: 'app-service/volume-down',
-    time: occ.sec + cfg.mute * 60,
+    time: downOcc.sec,
     repeat_type: REPEAT_WEEK,
     week_days: downMask,
     store: true
@@ -144,8 +168,8 @@ export function rescheduleAlarms(cfg) {
 
   cfg.upAlarmId = upAlarmId
   cfg.downAlarmId = downAlarmId
-  cfg.upNext = describeNext(upDayIndex, upTime.hour, upTime.minute)
-  cfg.downNext = describeNext(downDayIndex, downTime.hour, downTime.minute)
+  cfg.upNext = describeNext(upOcc.dayIndex, upTime.hour, upTime.minute)
+  cfg.downNext = describeNext(downOcc.dayIndex, downTime.hour, downTime.minute)
   saveConfig(cfg)
   return true
 }

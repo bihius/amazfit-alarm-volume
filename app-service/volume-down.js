@@ -28,7 +28,10 @@ AppService({
     } catch (e) {
       err = '' + (e && e.message ? e.message : e)
     }
-    recordFire('last-down-fire', { pre, post, achieved, ladder, err, ok: post < pre })
+    // Success = the ladder reached a level that actually stuck. `post < pre` was
+    // wrong: if the volume was already at (or below) the lowest reachable level,
+    // the mute genuinely succeeded but post === pre, so the readout said !FAIL.
+    recordFire('last-down-fire', { pre, post, achieved, ladder, err, ok: achieved !== null })
   },
   onDestroy() {}
 })
