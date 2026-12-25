@@ -282,3 +282,15 @@ non-deterministic). Those were symptoms of this clobber, not independent bugs.
 Verified: `zeus build` succeeds. Everything else needs on-device confirmation — the first
 thing to check is simply Save → exit → reopen, which should now show the saved hour and a
 populated `Next:` line.
+
+## UI redesign + debug removal (feat/new-ui-no-debug)
+
+User request: "całkowicie nowy interfejs — łatwiej klikać i szybciej wybierać godzinę" + "wywalić całkowicie dane do debugowania".
+
+Changes:
+- **`page/index.js`** — full rewrite. Old UI had tiny 36px +/- steppers crammed into one row with hour+minute side by side, plus Lead/Mute/Test/Save all competing for space. New UI uses stacked full-width rows with 80px-wide, 60px-tall +/- buttons (was 36px). Minute steps by 5 (was 1) for faster selection. Removed: Volume readout, Next readout, Up/Down fire-log lines, Test ON/OFF buttons, volume polling timer, media player instance. Save button is now full-width 240px.
+- **`utils/fireLog.js`** — deleted entirely.
+- **`app-service/volume-up.js`** — removed `recordFire()` call and all diagnostic variable tracking. Just sets volume to 100 with 3 retries.
+- **`app-service/volume-down.js`** — removed `recordFire()` call and ladder/achieved tracking. Keeps the mute ladder logic (it's load-bearing for firms that reject setVolume(0)) but no longer records diagnostics.
+- **`utils/schedule.js`** — removed `upNext`/`downNext` from config defaults, removed `describeNext()` and `DAY_ABBR`, removed all `cfg.upNext`/`cfg.downNext` assignments. These were only used for the "Next:" debug display.
+- **`utils/storage.js`** — updated comment (removed fireLog-specific clobbering example, kept the core "one instance only" warning).

@@ -15,9 +15,7 @@ export function loadConfig() {
     lead: 60,
     mute: 30,
     upAlarmId: 0,
-    downAlarmId: 0,
-    upNext: null,
-    downNext: null
+    downAlarmId: 0
   })
 }
 
@@ -69,16 +67,10 @@ function shiftDays(days, shift) {
   return r
 }
 
-const DAY_ABBR = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-
 function wrapMinutes(totalMinutes) {
   const hour = Math.floor(((totalMinutes % 1440) + 1440) % 1440 / 60)
   const minute = ((totalMinutes % 1440) + 1440) % 1440 % 60
   return { hour, minute }
-}
-
-function describeNext(dayIndex, hour, minute) {
-  return DAY_ABBR[dayIndex] + ' ' + (hour < 10 ? '0' : '') + hour + ':' + (minute < 10 ? '0' : '') + minute
 }
 
 export function rescheduleAlarms(cfg) {
@@ -86,8 +78,6 @@ export function rescheduleAlarms(cfg) {
   const oldDownAlarmId = cfg.downAlarmId
   cfg.upAlarmId = 0
   cfg.downAlarmId = 0
-  cfg.upNext = null
-  cfg.downNext = null
 
   // Cancel EVERY alarm this app ever scheduled, not just the two ids we happen to
   // remember. store:true + REPEAT_WEEK alarms survive reinstalls and config edits;
@@ -134,13 +124,6 @@ export function rescheduleAlarms(cfg) {
   const upMask = weekMask(upDays)
   const downMask = weekMask(downDays)
 
-  // Schedule using a *future* occurrence for the nudge itself (computed on the
-  // appropriately shifted day mask). This guarantees the seed `time` passed to
-  // set() is always after "now", avoiding any reliance on "slightly past seed"
-  // behavior for REPEAT_WEEK. The previous approach (derive from main occ then +/-)
-  // could produce past seeds when saving inside the lead window, which in edge
-  // cases around week rollover (incl. Monday) could lead to unexpected anchoring
-  // or skipped days for the nudge.
   const upAlarmId = set({
     url: 'app-service/volume-up',
     time: upOcc.sec,
@@ -168,8 +151,6 @@ export function rescheduleAlarms(cfg) {
 
   cfg.upAlarmId = upAlarmId
   cfg.downAlarmId = downAlarmId
-  cfg.upNext = describeNext(upOcc.dayIndex, upTime.hour, upTime.minute)
-  cfg.downNext = describeNext(downOcc.dayIndex, downTime.hour, downTime.minute)
   saveConfig(cfg)
   return true
 }

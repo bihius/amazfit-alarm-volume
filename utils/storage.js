@@ -10,9 +10,7 @@ import { LocalStorage } from '@zos/storage'
 // Two instances over the same file therefore silently clobber each other:
 // instance A writes the config, then instance B (whose snapshot predates that
 // write) touches an unrelated key and flushes its stale copy, reverting A's
-// write. That is exactly what used to happen on Save — saveConfig() wrote the
-// new hour, then clearFire() flushed the fire-log instance's stale snapshot and
-// restored the old hour and a null upNext/downNext.
+// write.
 //
 // Never call `new LocalStorage()` anywhere else — import this instead.
 export const storage = new LocalStorage()
