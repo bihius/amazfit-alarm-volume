@@ -27,23 +27,27 @@ Page({
       align_v: align.CENTER_V,
       color: 0xffffff
     })
-    y += px(56)
+    y += px(44)
 
     // Hour row: big [-] value [+]
-    this.hourValueParam = { x: px(200), y, w: px(80), h: px(60) }
+    this.hourValueParam = { x: px(200), y, w: px(80), h: px(56) }
     this.buildBigStepper(y, () => this.cfg.hour, (v) => (this.cfg.hour = v), 0, 23, 1, {
       wrap: true,
-      format: pad2
+      format: pad2,
+      btnH: px(56),
+      valueH: px(56)
     })
-    y += px(76)
+    y += px(64)
 
     // Minute row: big [-] value [+], steps by 5 for fast selection
-    this.minuteValueParam = { x: px(200), y, w: px(80), h: px(60) }
+    this.minuteValueParam = { x: px(200), y, w: px(80), h: px(56) }
     this.buildBigStepper(y, () => this.cfg.minute, (v) => (this.cfg.minute = v), 0, 55, 5, {
       wrap: true,
-      format: pad2
+      format: pad2,
+      btnH: px(56),
+      valueH: px(56)
     })
-    y += px(76)
+    y += px(64)
 
     // Day-of-week toggles
     for (let i = 0; i < 7; i++) {
@@ -61,7 +65,7 @@ Page({
       })
       this.dayBtns.push(btn)
     }
-    y += px(64)
+    y += px(54)
 
     // Lead row
     this.leadValueParam = { x: px(200), y, w: px(80), h: px(50) }
@@ -71,7 +75,7 @@ Page({
       btnH: px(50),
       valueH: px(50)
     })
-    y += px(66)
+    y += px(58)
 
     // Mute row
     this.muteValueParam = { x: px(200), y, w: px(80), h: px(50) }
@@ -81,7 +85,7 @@ Page({
       btnH: px(50),
       valueH: px(50)
     })
-    y += px(70)
+    y += px(62)
 
     // Big Save button
     createWidget(widget.BUTTON, {
