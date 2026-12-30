@@ -1,7 +1,7 @@
 {
-  "name": "empty",
+  "name": "alarm-volume",
   "version": "1.0.0",
-  "description": "",
+  "description": "Zepp OS mini-app that raises system volume before your alarm and mutes it afterwards.",
   "main": "app.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1"

@@ -8,9 +8,8 @@ A Zepp OS mini-app ("Alarm Volume") for the Amazfit GTR 4. It raises system
 volume to 100 shortly before the *native* alarm fires and mutes it back down
 shortly after, to cover the native alarm's sleep-phase early-wake window. It
 never touches the native alarm itself — it only schedules two extra `@zos/alarm`
-wake-ups ("volume nudges") around the user's configured time. This is a
-personal-use tool; publishing to the Zepp App Store has been explicitly
-deprioritized — don't suggest it.
+wake-ups ("volume nudges") around the user's configured time. Originally built as
+a personal-use tool; submitted to the Zepp App Store (`appId: 1144787`).
 
 Read `NOTES.md` before making changes — it's a decision log of every bug found
 and fixed so far (several were subtle and got reverted once before being fixed

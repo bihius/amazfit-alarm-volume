@@ -1,7 +1,7 @@
 {
   "configVersion": "v3",
   "app": {
-    "appId": 22374,
+    "appId": 1144787,
     "appName": "Alarm Volume",
     "appType": "app",
     "version": {
@@ -9,8 +9,8 @@
       "name": "1.0.0"
     },
     "icon": "icon.png",
-    "vender": "zepp",
-    "description": "Raises system volume before the alarm and mutes it after"
+    "vender": "bihius",
+    "description": "Raises system volume before your morning alarm and mutes it afterwards so you never sleep through a silent watch."
   },
   "permissions": ["device:os.alarm", "device:os.local_storage"],
   "runtime": {
@@ -45,6 +45,9 @@
   },
   "i18n": {
     "en-US": {
+      "appName": "Alarm Volume"
+    },
+    "pl-PL": {
       "appName": "Alarm Volume"
     }
   },
